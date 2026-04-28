@@ -85,7 +85,8 @@ for (int i = 0; i < args.Length; i++)
 
 var keyring = Keyring.LoadFromJson(keyringPath);
 var verifier = new OfferVerifier(keyring);
-Console.WriteLine($"Loaded keyring with {keyring.Operands.Count} entries: [{string.Join(", ", keyring.Operands)}]  raw_buf={keyring.RawBuf.Length}B");
+var bufKind = keyring.IsRuntimeBuf ? "RUNTIME" : "static (wrong for live KI)";
+Console.WriteLine($"Loaded keyring with {keyring.Operands.Count} entries: [{string.Join(", ", keyring.Operands)}]  raw_buf={keyring.RawBuf.Length}B  source={bufKind}");
 
 ClientSig? clientSig = null;
 if (clientSigPath == "<DISABLED>")
