@@ -141,6 +141,50 @@ public static class ClientSigChallenge
     private static int Rounds(uint spec)    => (int)((spec & 0xC0) >> 6) + 1;
     private static uint Seed(uint spec)     => spec >> 8;
 
+    /// <summary>Verbose variant that prints intermediate buffer state to Console for diagnosis.</summary>
+    public static uint ComputeVerbose(ClientSig sig, ReadOnlySpan<byte> message)
+    {
+        if (message.Length < 12) throw new ArgumentException();
+        uint controlMask = BinaryPrimitives.ReadUInt32LittleEndian(message);
+        uint spec        = BinaryPrimitives.ReadUInt32LittleEndian(message[4..]);
+        uint key         = BinaryPrimitives.ReadUInt32LittleEndian(message[8..]);
+        Console.WriteLine($"control_mask=0x{controlMask:X8} spec=0x{spec:X8} key=0x{key:X8}");
+        Console.WriteLine($"  flags: DISABLE={(controlMask>>5)&1} OFFSETS={(controlMask>>9)&1} MODULES={(controlMask>>12)&1} OBFUSCATE={(controlMask>>17)&1}");
+        Console.WriteLine($"  spec: algo={spec & 3} chunk={ChunkSize(spec)} rounds={Rounds(spec)} seed=0x{Seed(spec):X}");
+        if ((controlMask & ControlDisable) != 0) { Console.WriteLine("DISABLED -> 0"); return 0; }
+
+        var buf = new List<byte>();
+        if ((controlMask & ControlIncludeOffsets) != 0) buf.AddRange(Scramble(sig.Offsets, key));
+        if ((controlMask & ControlIncludeModules) != 0) buf.AddRange(Scramble(sig.Modules, key));
+        buf.AddRange(Scramble(sig.Code, key));
+        Console.WriteLine($"buffer pre-obfuscate: len={buf.Count}");
+        Console.WriteLine($"  first16: {Convert.ToHexString(buf.Take(16).ToArray()).ToLowerInvariant()}");
+        Console.WriteLine($"  last16:  {Convert.ToHexString(buf.Skip(buf.Count - 16).ToArray()).ToLowerInvariant()}");
+
+        if ((controlMask & ControlObfuscate) != 0)
+        {
+            var cb = new byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(cb, controlMask);
+            Console.WriteLine($"  cb (LE bytes of mask): {Convert.ToHexString(cb).ToLowerInvariant()}");
+            for (int i = 0; i < buf.Count; i++) buf[i] ^= cb[i & 3];
+            Console.WriteLine($"buffer post-obfuscate: first16: {Convert.ToHexString(buf.Take(16).ToArray()).ToLowerInvariant()}");
+            Console.WriteLine($"buffer post-obfuscate: last16:  {Convert.ToHexString(buf.Skip(buf.Count - 16).ToArray()).ToLowerInvariant()}");
+        }
+
+        var func   = ProcessingFunc(spec);
+        int chunk  = ChunkSize(spec);
+        int rds    = Rounds(spec);
+        uint state = Seed(spec);
+        for (int r = 0; r < rds; r++)
+        {
+            for (int i = 0; i < chunk; i++)
+                for (int b = i; b < buf.Count; b += chunk)
+                    state = func(state, buf[b]);
+            Console.WriteLine($"after round {r}: 0x{state:X8}");
+        }
+        return state;
+    }
+
     /// <summary>
     /// Compute the 32-bit challenge_answer for the given (sig, message).
     /// `message` is the 12-byte challenge_buf (control_mask, spec, key).

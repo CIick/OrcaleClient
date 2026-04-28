@@ -26,6 +26,26 @@ if (args.Length >= 1 && args[0] == "--test-streaming-gcm")
     Environment.Exit(StreamingAesGcmSelfTest.Run());
 }
 
+if (args.Length >= 4 && args[0] == "--compute-challenge")
+{
+    // --compute-challenge MASK_HEX SPEC_HEX KEY_HEX [client-sig-path]
+    var sigPath = args.Length >= 5 ? args[4] : null;
+    var sig = ClientSig.LoadFromFile(sigPath);
+    uint mask = uint.Parse(args[1].StartsWith("0x") ? args[1][2..] : args[1], System.Globalization.NumberStyles.HexNumber);
+    uint sp   = uint.Parse(args[2].StartsWith("0x") ? args[2][2..] : args[2], System.Globalization.NumberStyles.HexNumber);
+    uint kk   = uint.Parse(args[3].StartsWith("0x") ? args[3][2..] : args[3], System.Globalization.NumberStyles.HexNumber);
+    var msg = new byte[12];
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(msg.AsSpan(0), mask);
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(msg.AsSpan(4), sp);
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(msg.AsSpan(8), kk);
+    var ans = ClientSigChallenge.ComputeVerbose(sig, msg);
+    var ans2 = ClientSigChallenge.Compute(sig, msg);
+    Console.WriteLine($"ComputeVerbose answer: 0x{ans:X8}");
+    Console.WriteLine($"Compute answer:        0x{ans2:X8}");
+    Console.WriteLine($"match: {ans == ans2}");
+    return;
+}
+
 for (int i = 0; i < args.Length; i++)
 {
     switch (args[i])

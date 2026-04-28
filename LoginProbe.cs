@@ -248,6 +248,7 @@ public sealed class LoginProbe
 
         var parsed = OfferParser.Parse(offerBody);
         _log.Info($"parsed: session_id=0x{parsed.SessionId:X4} operand={parsed.Operand} fnv=({parsed.FnvOff},{parsed.FnvLen}) challenge_type=0x{parsed.ChallengeType:X2} echo=0x{parsed.Echo:X8} ts=0x{parsed.UnixTimestamp:X8}");
+        _log.Info($"challenge_buf (12B): {Convert.ToHexString(parsed.ChallengeBuf)}");
 
         var builder = new SessionAcceptBuilder(_keyring)
         {
