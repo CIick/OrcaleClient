@@ -77,23 +77,15 @@ public sealed class Keyring
                      ?? throw new InvalidDataException("missing keyring 'raw' field");
         var staticBuf = Convert.FromBase64String(rawB64);
 
-        // Prefer runtime_keyring.bin if present alongside keyring.json (or via hint).
-        var rtPath = ResolveRuntimeKeyring(runtimeKeyringPath, path);
-        byte[] rawBuf;
-        bool isRuntime;
-        if (rtPath is not null)
-        {
-            rawBuf = File.ReadAllBytes(rtPath);
-            isRuntime = true;
-            if (rawBuf.Length != staticBuf.Length)
-                throw new InvalidDataException(
-                    $"runtime_keyring.bin length {rawBuf.Length} does not match static keyring length {staticBuf.Length}");
-        }
-        else
-        {
-            rawBuf = staticBuf;
-            isRuntime = false;
-        }
+        // CONFIRMED via Cheat Engine BPs (2026-04-28): the W101 binary computes
+        // key_hash = FNV-1a(static_keyring[fnv_off : fnv_off + fnv_len]) — i.e. the
+        // ORIGINAL PE bytes from ki-keyring eject's `raw` field, NOT the runtime
+        // memory at 0x7FF730DE2000 (which the binary obfuscates in-place at init
+        // via XOR with `(i*0x17 + rand_byte) & 0xFF`). Verified by hooking the
+        // write helper that writes key_hash to the OAEP plaintext stream right
+        // before challenge_fn fires — the bytes match FNV(static[off:off+len]).
+        byte[] rawBuf = staticBuf;
+        bool isRuntime = false;
 
         var decoded = root.GetProperty("decoded");
         var dict = new Dictionary<byte, RSA>();
