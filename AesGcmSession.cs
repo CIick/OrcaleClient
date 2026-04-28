@@ -24,20 +24,86 @@ public interface INonceStrategy
 /// Default working hypothesis: take the last 12 bytes of the 16-byte IV and
 /// XOR-overlay a u64 counter into the trailing 8 bytes (big-endian, common
 /// in CryptoPP). Per-direction stride applied externally by AesGcmSession.
-/// Iterate this if the live probe rejects.
 /// </summary>
-public sealed class HypothesisLast12Strategy : INonceStrategy
+public sealed class Last12XorStrategy : INonceStrategy
 {
     public byte[] BuildNonce(byte[] iv16, SessionDirection direction, ulong counter)
     {
         if (iv16.Length != 16) throw new ArgumentException("IV must be 16 bytes");
         var nonce = new byte[12];
-        Array.Copy(iv16, 4, nonce, 0, 12); // last 12 bytes of the 16-byte IV
+        Array.Copy(iv16, 4, nonce, 0, 12);
         var ctrBytes = new byte[8];
         BinaryPrimitives.WriteUInt64BigEndian(ctrBytes, counter);
         for (int i = 0; i < 8; i++) nonce[4 + i] ^= ctrBytes[i];
         return nonce;
     }
+}
+
+/// <summary>First 12 bytes of the IV with counter XOR'd into the trailing 8 bytes.</summary>
+public sealed class First12XorStrategy : INonceStrategy
+{
+    public byte[] BuildNonce(byte[] iv16, SessionDirection direction, ulong counter)
+    {
+        if (iv16.Length != 16) throw new ArgumentException("IV must be 16 bytes");
+        var nonce = new byte[12];
+        Array.Copy(iv16, 0, nonce, 0, 12);
+        var ctrBytes = new byte[8];
+        BinaryPrimitives.WriteUInt64BigEndian(ctrBytes, counter);
+        for (int i = 0; i < 8; i++) nonce[4 + i] ^= ctrBytes[i];
+        return nonce;
+    }
+}
+
+/// <summary>
+/// Treat the first 12 bytes of the IV as a u96-LE big-int "counter base" and
+/// arithmetically ADD the per-message counter (no XOR). This matches CryptoPP's
+/// CTR-mode increment style, which GCM internally uses. Common alternative
+/// scheme — try if XOR variants don't validate.
+/// </summary>
+public sealed class IvAsCounterAddStrategy : INonceStrategy
+{
+    public byte[] BuildNonce(byte[] iv16, SessionDirection direction, ulong counter)
+    {
+        if (iv16.Length != 16) throw new ArgumentException("IV must be 16 bytes");
+        var nonce = new byte[12];
+        Array.Copy(iv16, 0, nonce, 0, 12);
+        // Treat last 8 bytes of nonce as a u64 LE counter and ADD `counter` to it.
+        ulong tail = BinaryPrimitives.ReadUInt64LittleEndian(nonce.AsSpan(4));
+        unchecked { tail += counter; }
+        BinaryPrimitives.WriteUInt64LittleEndian(nonce.AsSpan(4), tail);
+        return nonce;
+    }
+}
+
+/// <summary>
+/// Pass the first 12 bytes of the 16-byte IV as a fixed nonce, with the per-message
+/// counter going into the rightmost 4 bytes (big-endian) — matches CryptoPP GCM's
+/// invocation field semantics from RFC 5116.
+/// </summary>
+public sealed class Iv8FixedCounter4Strategy : INonceStrategy
+{
+    public byte[] BuildNonce(byte[] iv16, SessionDirection direction, ulong counter)
+    {
+        if (iv16.Length != 16) throw new ArgumentException("IV must be 16 bytes");
+        var nonce = new byte[12];
+        Array.Copy(iv16, 0, nonce, 0, 8);
+        BinaryPrimitives.WriteUInt32BigEndian(nonce.AsSpan(8), (uint)counter);
+        return nonce;
+    }
+}
+
+public static class NonceStrategies
+{
+    public static INonceStrategy ByName(string name) => name.ToLowerInvariant() switch
+    {
+        "last12" or "last12-xor" => new Last12XorStrategy(),
+        "first12" or "first12-xor" => new First12XorStrategy(),
+        "iv-counter-add" => new IvAsCounterAddStrategy(),
+        "iv8-counter4" => new Iv8FixedCounter4Strategy(),
+        _ => throw new ArgumentException($"unknown nonce strategy '{name}'. Known: last12, first12, iv-counter-add, iv8-counter4"),
+    };
+
+    public static IEnumerable<string> All => new[] { "last12", "first12", "iv-counter-add", "iv8-counter4" };
 }
 
 /// <summary>
@@ -68,7 +134,7 @@ public sealed class AesGcmSession : IDisposable
         _aes = new AesGcm(aesKey16, TagSize);
         _iv16 = iv16;
         _direction = direction;
-        _strategy = strategy ?? new HypothesisLast12Strategy();
+        _strategy = strategy ?? new Last12XorStrategy();
         _counter = 0;
     }
 

@@ -17,12 +17,12 @@ internal static class SelfTest
         Console.WriteLine($"  plaintext ({plaintext.Length} B): {Encoding.UTF8.GetString(plaintext)}");
 
         // Sender pipe
-        using var send = new AesGcmSession(key, iv, SessionDirection.ClientToServer);
+        using var send = new AesGcmSession(key, iv, SessionDirection.ClientToServer, new Last12XorStrategy());
         var ciphertext = send.Encrypt(plaintext);
         Console.WriteLine($"  ciphertext+tag ({ciphertext.Length} B): {Convert.ToHexString(ciphertext)}");
 
         // Receiver pipe (server's view of the same direction)
-        using var recv = new AesGcmSession(key, iv, SessionDirection.ClientToServer);
+        using var recv = new AesGcmSession(key, iv, SessionDirection.ClientToServer, new Last12XorStrategy());
         var decoded = recv.Decrypt(ciphertext);
         var decodedStr = Encoding.UTF8.GetString(decoded);
         Console.WriteLine($"  decrypted ({decoded.Length} B): {decodedStr}");
