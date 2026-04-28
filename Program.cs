@@ -21,6 +21,10 @@ if (args.Length >= 1 && args[0] == "--test-clientsig")
     var vectors = args.Length >= 2 ? args[1] : @"..\wizproxy-keys\test_vectors.json";
     Environment.Exit(ClientSigSelfTest.Run(vectors));
 }
+if (args.Length >= 1 && args[0] == "--test-streaming-gcm")
+{
+    Environment.Exit(StreamingAesGcmSelfTest.Run());
+}
 
 for (int i = 0; i < args.Length; i++)
 {

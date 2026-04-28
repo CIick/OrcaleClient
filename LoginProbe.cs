@@ -14,6 +14,9 @@ public sealed class ProbeOptions
     /// <summary>Force the override even when Sig is set (for negative tests).</summary>
     public bool ForceChallengeOverride { get; init; } = false;
 
+    /// <summary>If true, attempt to send an encrypted KEEP_ALIVE after ACCEPT and decrypt the response.</summary>
+    public bool SendKeepAlive { get; init; } = true;
+
     public TimeSpan ReadTimeout { get; init; } = TimeSpan.FromSeconds(30);
 }
 
@@ -89,11 +92,41 @@ public sealed class LoginProbe
         await stream.WriteAsync(acceptFrame);
         _log.Info($"C→S sent SESSION_ACCEPT ({acceptFrame.Length}B)");
 
-        // 6. Read whatever the server sends back. We don't send KEEP_ALIVE this iteration —
-        //    streaming AES-GCM isn't implemented yet. Server should either:
-        //      (a) hold the connection (ACCEPT good, server waiting for our first msg) — then idle-FIN at ~10s
-        //      (b) FIN immediately (ACCEPT rejected — bad key_hash, bad challenge_answer, etc.)
-        //      (c) send encrypted bytes (server speaks first)
+        // 5b. Set up post-handshake streaming AES-GCM for both directions.
+        //     Per wizproxy: same (key, nonce); chunk_size differs by direction.
+        using var clientTx = StreamingAesGcm.Client(built.AesKey, built.AesNonce);
+        using var serverRx = StreamingAesGcm.Server(built.AesKey, built.AesNonce);
+        _log.Info("post-handshake GCM contexts initialised (clientTx chunk=4096, serverRx chunk=65536)");
+
+        // 5c. (Optionally) send an encrypted KEEP_ALIVE. KI's server expects a 6-byte body
+        //     `(session_id u16, counter u32)` after the 4-byte inner header. The whole 10-byte
+        //     inner frame is fed through the streaming encrypt; the on-wire framing remains
+        //     0xF00D | length | ciphertext.
+        if (options.SendKeepAlive)
+        {
+            var keepAliveInner = new byte[10];
+            keepAliveInner[0] = 0x01;       // is_control
+            keepAliveInner[1] = 0x03;       // KEEP_ALIVE
+            // bytes 2-3: reserved (0)
+            BinaryPrimitives.WriteUInt16LittleEndian(keepAliveInner.AsSpan(4), parsed.SessionId);
+            BinaryPrimitives.WriteUInt32LittleEndian(keepAliveInner.AsSpan(6), (uint)(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() & 0xFFFFFFFF));
+            _log.Hex("KEEP_ALIVE inner plaintext (10B)", keepAliveInner);
+            var keepAliveCt = clientTx.Encrypt(keepAliveInner);
+            _log.Hex("KEEP_ALIVE ciphertext (10B)", keepAliveCt);
+            // Wrap: 0xF00D | u16 length(LE) | ciphertext
+            var kaFrame = new byte[4 + keepAliveCt.Length];
+            BinaryPrimitives.WriteUInt16LittleEndian(kaFrame, 0xF00D);
+            BinaryPrimitives.WriteUInt16LittleEndian(kaFrame.AsSpan(2), (ushort)keepAliveCt.Length);
+            keepAliveCt.CopyTo(kaFrame, 4);
+            _log.Hex("KEEP_ALIVE wire frame (14B)", kaFrame);
+            await stream.WriteAsync(kaFrame);
+            _log.Info($"C→S sent KEEP_ALIVE ({kaFrame.Length}B)");
+        }
+
+        // 6. Read whatever the server sends back. Possible outcomes:
+        //   (a) server holds, idle-FINs ~10s — auth probably accepted, no encrypted reply yet
+        //   (b) FIN immediately — ACCEPT rejected (bad key_hash / challenge / layout)
+        //   (c) encrypted bytes — server replied (KEEP_ALIVE_RSP or similar). We try to decrypt.
         var buf = new byte[16384];
         int totalRead = 0;
         var startedAt = DateTimeOffset.UtcNow;
@@ -136,24 +169,71 @@ public sealed class LoginProbe
 
         var response = buf.AsSpan(0, totalRead);
         _log.Hex("response (raw)", response);
-        InterpretResponse(response);
+        InterpretResponse(response, serverRx);
     }
 
-    private void InterpretResponse(ReadOnlySpan<byte> response)
+    private void InterpretResponse(ReadOnlySpan<byte> response, StreamingAesGcm? serverRx)
     {
         if (response.Length < 4) { _log.Info("response too short"); return; }
-        var magic = BinaryPrimitives.ReadUInt16LittleEndian(response);
-        _log.Info($"response[0..1] magic=0x{magic:X4}");
-        if (magic == 0xF00D)
+        int pos = 0;
+        int frameNo = 0;
+        while (pos + 4 <= response.Length)
         {
-            var rspLen = BinaryPrimitives.ReadUInt16LittleEndian(response[2..]);
-            _log.Info($"response body_len={rspLen}");
-            // We can't decrypt yet (no streaming GCM); just log the bytes.
-            _log.Info("(no decrypt — streaming AES-GCM not yet implemented)");
-        }
-        else
-        {
-            _log.Info("non-0xF00D start; possibly fully-encrypted framing");
+            var magic = BinaryPrimitives.ReadUInt16LittleEndian(response[pos..]);
+            if (magic != 0xF00D)
+            {
+                _log.Info($"non-0xF00D byte at offset {pos} (got 0x{magic:X4}); stopping");
+                return;
+            }
+            var first = BinaryPrimitives.ReadUInt16LittleEndian(response[(pos + 2)..]);
+            int bodyLen;
+            int hdrLen;
+            if (first == 0x8000)
+            {
+                if (pos + 8 > response.Length) { _log.Info("truncated extended-length header"); return; }
+                bodyLen = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(response[(pos + 4)..]));
+                hdrLen = 8;
+            }
+            else
+            {
+                bodyLen = first;
+                hdrLen = 4;
+            }
+            if (pos + hdrLen + bodyLen > response.Length)
+            {
+                _log.Info($"frame#{frameNo}: declared body_len={bodyLen} but only {response.Length - pos - hdrLen}B remain");
+                return;
+            }
+            var ciphertext = response.Slice(pos + hdrLen, bodyLen);
+            _log.Info($"frame#{frameNo}: body_len={bodyLen}");
+            if (serverRx is not null)
+            {
+                try
+                {
+                    var inner = serverRx.Decrypt(ciphertext);
+                    _log.Hex($"  decrypted inner ({inner.Length}B)", inner);
+                    if (inner.Length >= 4)
+                    {
+                        var isCtl = inner[0] != 0;
+                        var op = inner[1];
+                        var name = (isCtl, op) switch
+                        {
+                            (true, 0x00) => "SESSION_OFFER",
+                            (true, 0x03) => "KEEP_ALIVE",
+                            (true, 0x04) => "KEEP_ALIVE_RSP",
+                            (true, 0x05) => "SESSION_ACCEPT",
+                            _ => "?",
+                        };
+                        _log.Info($"  parsed: is_control={isCtl} opcode=0x{op:X2} ({name}) body={inner.Length - 4}B");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _log.Info($"  decrypt failed: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            pos += hdrLen + bodyLen;
+            frameNo++;
         }
     }
 
