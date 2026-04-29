@@ -15,6 +15,8 @@ string probeLogDir = "probe-logs";
 var readTimeoutSec = 30;
 uint challengeAnswerOverride = 0;
 bool forceChallengeOverride = false;
+byte? oaepFlagsOverride = null;
+uint? postAnswerConst = null;
 
 if (args.Length >= 1 && args[0] == "--test-clientsig")
 {
@@ -76,6 +78,14 @@ for (int i = 0; i < args.Length; i++)
             // sentinel: skip auto-loading ClientSig.dec.bin entirely (used to test wire failure modes)
             clientSigPath = "<DISABLED>";
             break;
+        case "--oaep-flags" when i + 1 < args.Length:
+            oaepFlagsOverride = byte.Parse(args[++i].StartsWith("0x") ? args[i][2..] : args[i],
+                System.Globalization.NumberStyles.HexNumber);
+            break;
+        case "--post-answer-const" when i + 1 < args.Length:
+            postAnswerConst = uint.Parse(args[++i].StartsWith("0x") ? args[i][2..] : args[i],
+                System.Globalization.NumberStyles.HexNumber);
+            break;
         default:
             if (i == 0 && !args[i].StartsWith("--")) host = args[i];
             else if (i == 1 && !args[i].StartsWith("--")) port = int.Parse(args[i]);
@@ -136,6 +146,8 @@ var probeOptions = new ProbeOptions
     Sig = clientSig,
     ChallengeAnswerOverride = challengeAnswerOverride,
     ForceChallengeOverride = forceChallengeOverride,
+    OaepFlags = oaepFlagsOverride,
+    PostAnswerConst = postAnswerConst,
     ReadTimeout = TimeSpan.FromSeconds(readTimeoutSec),
 };
 

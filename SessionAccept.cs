@@ -97,6 +97,14 @@ public sealed class SessionAcceptBuilder(Keyring keyring)
     /// <summary>If true, ChallengeAnswerOverride is used even when Sig is set.</summary>
     public bool ForceOverride { get; init; } = false;
 
+    /// <summary>OAEP plaintext flags byte. wizproxy says 0x08; live binary writes 0xE0. Default = 0x08.</summary>
+    public byte OaepFlags { get; init; } = 0x08;
+
+    /// <summary>If non-null, use this value at OAEP plaintext bytes 21-24 (after the 4-byte answer).
+    /// CE BPs revealed a constant 0xB1F372C0 written at this position in the live binary.
+    /// When unset, the original wizproxy layout uses bytes 21-24 as part of the AES key.</summary>
+    public uint? PostAnswerConst { get; init; }
+
     public Built Build(ParsedOffer offer)
     {
         if (!keyring.TryGet(offer.Operand, out var rsa))
@@ -120,17 +128,21 @@ public sealed class SessionAcceptBuilder(Keyring keyring)
         else
             challengeAnswer = ChallengeAnswerOverride;
 
-        // 3. Build the 49-byte OAEP plaintext per wizproxy's EncryptedMessage struct:
-        //    < B I I I I 16s 16s >
+        // 3. Build the 49-byte OAEP plaintext.
+        //    Default per wizproxy's EncryptedMessage struct: < B I I I I 16s 16s >
         //    flags(1) | key_hash(4) | challenge_answer(4) | echo(4) | timestamp(4) | key(16) | nonce(16)
         var pt = new byte[49];
-        pt[0] = 0x08;                                                                  // flags = 0x08 (observed in two captures)
+        pt[0] = OaepFlags;                                                             // wizproxy=0x08; binary writes 0xE0
         BinaryPrimitives.WriteUInt32LittleEndian(pt.AsSpan(1), keyHash);
         BinaryPrimitives.WriteUInt32LittleEndian(pt.AsSpan(5), challengeAnswer);
         BinaryPrimitives.WriteUInt32LittleEndian(pt.AsSpan(9), offer.Echo);
         BinaryPrimitives.WriteUInt32LittleEndian(pt.AsSpan(13), offer.UnixTimestamp);
         Array.Copy(aesKey, 0, pt, 17, 16);
         Array.Copy(aesNonce, 0, pt, 33, 16);
+        // Optional override: if PostAnswerConst is set, replace 4 bytes at offset 9
+        // (where wizproxy says echo lives) with the constant we observed in CE BPs.
+        if (PostAnswerConst.HasValue)
+            BinaryPrimitives.WriteUInt32LittleEndian(pt.AsSpan(9), PostAnswerConst.Value);
 
         // 4. RSA-OAEP-SHA1 encrypt (256-byte ciphertext)
         var ciphertext = rsa.Encrypt(pt, RSAEncryptionPadding.OaepSHA1);

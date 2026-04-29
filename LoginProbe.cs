@@ -17,6 +17,12 @@ public sealed class ProbeOptions
     /// <summary>If true, attempt to send an encrypted KEEP_ALIVE after ACCEPT and decrypt the response.</summary>
     public bool SendKeepAlive { get; init; } = true;
 
+    /// <summary>Override OAEP plaintext flags byte (default 0x08 per wizproxy; binary observed 0xE0).</summary>
+    public byte? OaepFlags { get; init; }
+
+    /// <summary>Override echo field with a constant (binary observed 0xB1F372C0 at this position).</summary>
+    public uint? PostAnswerConst { get; init; }
+
     public TimeSpan ReadTimeout { get; init; } = TimeSpan.FromSeconds(30);
 }
 
@@ -78,6 +84,8 @@ public sealed class LoginProbe
             Sig = options.Sig,
             ChallengeAnswerOverride = options.ChallengeAnswerOverride,
             ForceOverride = options.ForceChallengeOverride,
+            OaepFlags = options.OaepFlags ?? 0x08,
+            PostAnswerConst = options.PostAnswerConst,
         };
         var built = builder.Build(parsed);
         _log.Info($"challenge_answer used: 0x{built.ChallengeAnswer:X8}  (source: {(options.Sig != null && !options.ForceChallengeOverride ? "ClientSig.Compute" : "override")})");
@@ -255,6 +263,8 @@ public sealed class LoginProbe
             Sig = options.Sig,
             ChallengeAnswerOverride = options.ChallengeAnswerOverride,
             ForceOverride = options.ForceChallengeOverride,
+            OaepFlags = options.OaepFlags ?? 0x08,
+            PostAnswerConst = options.PostAnswerConst,
         };
         var built = builder.Build(parsed);
         _log.Info($"challenge_answer: 0x{built.ChallengeAnswer:X8}");
