@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -6,5 +6,21 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- For Twofish (Rec1 encryption); SHA-512 is built-in -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
+  </ItemGroup>
+
+  <!-- Embed keyring + ClientSig data so a single-file publish is fully self-contained.
+       LogicalName fixes the resource path so we don't depend on the project folder name. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\keys\keyring.json">
+      <LogicalName>OrcaleClient.Embedded.keyring.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\wizproxy-keys\ClientSig.dec.bin">
+      <LogicalName>OrcaleClient.Embedded.ClientSig.dec.bin</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
 
 </Project>

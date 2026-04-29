@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -68,10 +69,30 @@ public sealed class Keyring
             "keyring.json not found. Place it next to the executable, or pass --keyring <path>.");
     }
 
+    /// <summary>Read keyring.json bytes from disk if found, else from the embedded resource.
+    /// Disk takes precedence so dev workflow + --keyring overrides still work.</summary>
+    private static byte[] ReadKeyringBytes(string? hint)
+    {
+        if (hint is not null && File.Exists(hint))
+            return File.ReadAllBytes(hint);
+        try
+        {
+            var p = ResolvePath(hint);   // throws if not found on disk
+            return File.ReadAllBytes(p);
+        }
+        catch (FileNotFoundException)
+        {
+            using var s = typeof(Keyring).Assembly.GetManifestResourceStream("OrcaleClient.Embedded.keyring.json")
+                ?? throw new FileNotFoundException("keyring.json not found on disk and not embedded.");
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            return ms.ToArray();
+        }
+    }
+
     public static Keyring LoadFromJson(string? hint = null, string? runtimeKeyringPath = null)
     {
-        var path = ResolvePath(hint);
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+        using var doc = JsonDocument.Parse(ReadKeyringBytes(hint));
         var root = doc.RootElement;
         var rawB64 = root.GetProperty("raw").GetString()
                      ?? throw new InvalidDataException("missing keyring 'raw' field");

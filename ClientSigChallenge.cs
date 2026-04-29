@@ -69,7 +69,28 @@ public sealed class ClientSig
     }
 
     public static ClientSig LoadFromFile(string? hint = null)
-        => FromDecBin(File.ReadAllBytes(ResolvePath(hint)));
+        => FromDecBin(ReadDecBinBytes(hint));
+
+    /// <summary>Read ClientSig.dec.bin from disk if found, else from the embedded resource.
+    /// Disk takes precedence so --client-sig overrides still work for dev/testing.</summary>
+    private static byte[] ReadDecBinBytes(string? hint)
+    {
+        if (hint is not null && File.Exists(hint))
+            return File.ReadAllBytes(hint);
+        try
+        {
+            var p = ResolvePath(hint);
+            return File.ReadAllBytes(p);
+        }
+        catch (FileNotFoundException)
+        {
+            using var s = typeof(ClientSig).Assembly.GetManifestResourceStream("OrcaleClient.Embedded.ClientSig.dec.bin")
+                ?? throw new FileNotFoundException("ClientSig.dec.bin not found on disk and not embedded.");
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            return ms.ToArray();
+        }
+    }
 }
 
 public static class ClientSigChallenge

@@ -165,9 +165,12 @@ public sealed class SessionAcceptBuilder(Keyring keyring)
         //    + 0x14  N B  signed_msg
         //    + end   u8   trailing null
         var body = new byte[278];
-        var nowUtc = DateTimeOffset.UtcNow;
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x06), (uint)nowUtc.ToUnixTimeSeconds());
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x0A), (uint)(nowUtc.ToUnixTimeMilliseconds() % 1000));
+        // Mirror OFFER's exact timestamp+milliseconds in the body wrapper. Server may
+        // validate that the ACCEPT's wrapper timestamp matches what it sent, since
+        // the OAEP plaintext also echoes these. Using local clock can produce a
+        // 1-second skew that fails server-side checks.
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x06), offer.UnixTimestamp);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x0A), offer.Milliseconds);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(0x0E), offer.SessionId);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(0x10), (uint)signedMsg.Length);
         signedMsg.CopyTo(body.AsSpan(0x14));

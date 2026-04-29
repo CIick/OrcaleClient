@@ -9,9 +9,12 @@ public sealed class ProbeLogger : IDisposable
 {
     private readonly StreamWriter _file;
     public string LogPath { get; }
+    /// <summary>If true, suppress console output. File log still written in full.</summary>
+    public bool Silent { get; set; }
 
-    public ProbeLogger(string logDir)
+    public ProbeLogger(string logDir, bool silent = false)
     {
+        Silent = silent;
         Directory.CreateDirectory(logDir);
         var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd_HHmmss");
         LogPath = Path.Combine(logDir, $"probe_{stamp}.log");
@@ -24,7 +27,7 @@ public sealed class ProbeLogger : IDisposable
     {
         var t = DateTimeOffset.UtcNow.ToString("HH:mm:ss.fff");
         var line = $"[{t}] {msg}";
-        Console.WriteLine(line);
+        if (!Silent) Console.WriteLine(line);
         _file.WriteLine(line);
     }
 
@@ -35,7 +38,7 @@ public sealed class ProbeLogger : IDisposable
         {
             var len = Math.Min(32, bytes.Length - o);
             var line = $"  0x{o:X4}: {Convert.ToHexString(bytes.Slice(o, len))}";
-            Console.WriteLine(line);
+            if (!Silent) Console.WriteLine(line);
             _file.WriteLine(line);
         }
     }
